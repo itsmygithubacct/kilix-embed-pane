@@ -48,3 +48,36 @@ C: `kep_map_open`/`kep_map_read` fill a `kep_grid`; `kep_rc_open` and
 Tests: `make test` (C and Python), and `ENGINE=<built kitty checkout>
 tests/engine/run.sh` against a private engine under Xvfb (add
 `KILIX=<Kilix checkout>` to use Kilix's remote-control config).
+
+## Drawing a grid in C
+
+Include `kep_draw.h`. The default build provides the renderer interface and
+damage tracking. To include FreeType and Fontconfig, use
+`make SYSTEM_FONT=1 all test`. To include the Neuronte adapter, add
+`NEURONTE_SDK=/path/to/built/neuronte-sdk`. The SDK needs its static library
+under `build/`. For its tests, set `NEURONTE_LIB` and `NEURONTE_WEIGHTS` to
+a matching runtime library and weight file. Each adapter combination uses a
+separate build directory. When overriding `BUILD`, use one directory per
+combination. Static-library callers link the selected adapter's dependencies.
+
+Open a renderer with `kep_system_renderer` (font family and pixel size) or
+`kep_neuronte_renderer` (borrowed SDK and cell size). Use `kep_draw_fit` to
+get whole columns and rows for launch or resize. For example, given an open
+renderer, a grid from `kep_map_read` and a caller-owned ARGB target:
+
+```c
+/* Keep this state for the life of this pane and pixel buffer. */
+kep_draw_state state = {0};
+/* On each new frame or blink phase, using the latest valid grid: */
+int status = kep_draw(&state, &renderer, target, &grid, blink_on, damage, user);
+```
+
+The damage callback receives each repainted row in pixel coordinates. The
+caller owns the right and bottom margins, clears vacated space on shrink,
+and resets state on a target clear or renderer change. Draw resolves blink,
+decorations, cursor and wide-cell painting. It layers combining scalars in
+their base cell. The system adapter uses scalable system fallback faces
+and synthetic bold and italic. The Neuronte adapter uses the SDK's scalar
+face. Complex-script shaping, color emoji and in-pane images remain outside
+this renderer. Call `kep_system_close` to release fonts or close the borrowed
+SDK after its last draw.
