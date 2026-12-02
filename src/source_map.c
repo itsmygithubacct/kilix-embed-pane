@@ -50,9 +50,14 @@ kep_map *kep_map_open(const char *path, int *err) {
     m->base = base; m->size = (size_t)st.st_size;
     kep_map_header h;
     memcpy(&h, m->base, sizeof h);
-    uint64_t cells_end = (uint64_t)h.cells_offset + (uint64_t)h.max_cols * h.max_rows * sizeof(kep_cell);
+    /* max_cols * max_rows * 28 can pass 2^64 and wrap to a small number that
+     * would let a huge grid through, so every step is checked. */
+    uint64_t cell_bytes = 0, cells_end = 0;
+    int overflow = __builtin_mul_overflow((uint64_t)h.max_cols, (uint64_t)h.max_rows, &cell_bytes)
+            || __builtin_mul_overflow(cell_bytes, (uint64_t)sizeof(kep_cell), &cell_bytes)
+            || __builtin_add_overflow(cell_bytes, (uint64_t)h.cells_offset, &cells_end);
     uint64_t comb_end = (uint64_t)h.combining_offset + 4ull * h.combining_capacity;
-    if (memcmp(h.magic, KEP_MAP_MAGIC, 4) || h.version != KEP_MAP_VERSION || h.header_size != KEP_MAP_HEADER_SIZE
+    if (overflow || memcmp(h.magic, KEP_MAP_MAGIC, 4) || h.version != KEP_MAP_VERSION || h.header_size != KEP_MAP_HEADER_SIZE
             || h.cell_size != sizeof(kep_cell) || h.cells_offset < KEP_MAP_HEADER_SIZE || h.max_cols == 0
             || h.max_rows == 0 || h.dirty_offset < cells_end || h.combining_offset < (uint64_t)h.dirty_offset + h.max_rows
             || comb_end > m->size || (h.cells_offset % 4) || (h.combining_offset % 4)) {

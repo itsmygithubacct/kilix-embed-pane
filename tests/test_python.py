@@ -102,6 +102,43 @@ class MapTests(unittest.TestCase):
         self.assertIsNone(r.read(force=True))
         r.close()
 
+    def test_layout_is_the_one_checked_at_open(self):
+        # A later header that moves the cell array or grows the combining
+        # pool past the file must not change where the reader looks.
+        self.frame('ab')
+        r = kep.MapReader(self.path)
+        r.read()
+        self.frame('cd', cells_offset=self.w.size - 8)
+        f = r.read()
+        self.assertEqual([chr(c.ch) for c in f.cells], ['c', 'd'])
+        self.w.fields.update(combining_capacity=10 ** 6, combining_len=300)
+        with open(self.path, 'r+b') as fh:
+            fh.write(self.w._pack())
+        with self.assertRaises(kep.MapError):
+            r.read(force=True)
+        r.close()
+
+    def test_frame_not_consumed_when_decoding_fails(self):
+        self.frame('ab')
+        r = kep.MapReader(self.path)
+        real, calls = kepmap.Cell, []
+
+        def failing_once(*fields):
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError('decoding failed')
+            return real(*fields)
+        kepmap.Cell = failing_once
+        try:
+            with self.assertRaises(RuntimeError):
+                r.read()
+        finally:
+            kepmap.Cell = real
+        f = r.read()
+        self.assertIsNotNone(f)
+        self.assertEqual(([chr(c.ch) for c in f.cells], f.frames, f.dirty), (['a', 'b'], 1, bytes([1])))
+        r.close()
+
     def test_symlink_refused(self):
         self.frame('ab')
         link = os.path.join(self.dir.name, 'link')
@@ -312,6 +349,21 @@ class EngineTests(unittest.TestCase):
         self.assertEqual((w.cols, w.rows), (100, 30))
         self.assertEqual(self.args(), ['@', '--to', 'unix:@x', 'embed', '--match', 'id:5', '--token', 'tok',
                                        '--size=100x30'])
+
+    def test_resize_takes_the_engines_cell_size(self):
+        # The engine clamps the asked-for cell size and answers with the
+        # one it uses; a resize without one keeps the window's.
+        with open(self.answer, 'w') as f:
+            json.dump({'id': 5, 'map': '/m', 'cols': 100, 'rows': 30, 'cell_width': 10, 'cell_height': 22}, f)
+        w = kep.EmbeddedWindow(5, 'tok', '/m', 80, 24, 8, 16)
+        e = kep.Engine('unix:@x', self.kitten, '/p/pw')
+        e.resize(w, 100, 30, (10, 20))
+        self.assertEqual((w.cols, w.rows, w.cell_width, w.cell_height), (100, 30, 10, 22))
+        self.assertIn('--cell-size=10x20', self.args())
+        with open(self.answer, 'w') as f:
+            json.dump({'id': 5, 'map': '/m', 'cols': 90, 'rows': 20}, f)
+        e.resize(w, 90, 20)
+        self.assertEqual((w.cols, w.rows, w.cell_width, w.cell_height), (90, 20, 10, 22))
 
     def test_failure_is_an_embed_error(self):
         with open(self.kitten, 'w') as f:

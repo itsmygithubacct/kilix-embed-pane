@@ -241,6 +241,10 @@ class Engine:
             args.append(f'--cell-size={int(cell_size[0])}x{int(cell_size[1])}')
         data = json.loads(self.run(*args, password=False))
         window.cols, window.rows = int(data['cols']), int(data['rows'])
+        # The engine answers with the cell size it settled on (clamped, or
+        # unchanged when none was asked for); pixel maths uses these.
+        window.cell_width = int(data.get('cell_width') or window.cell_width)
+        window.cell_height = int(data.get('cell_height') or window.cell_height)
 
     def selection(self, window: EmbeddedWindow) -> str:
         return self.run('get-text', '--match', window.match, '--extent', 'selection')

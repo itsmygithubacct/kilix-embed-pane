@@ -90,6 +90,10 @@ class MapReader:
             self.close()
             raise MapError('The map layout does not fit the file')
         self.max_cols, self.max_rows = h['max_cols'], h['max_rows']
+        # The layout checked above is the one every read uses; a later header
+        # cannot move the arrays or grow the combining pool.
+        self._cells_offset, self._dirty_offset = h['cells_offset'], h['dirty_offset']
+        self._combining_offset, self._combining_capacity = h['combining_offset'], h['combining_capacity']
         self.last_frames = -1
 
     def _header(self) -> dict:
@@ -116,20 +120,20 @@ class MapReader:
                 continue
             cols, rows = h['cols'], h['rows']
             if not (0 < cols <= self.max_cols and 0 < rows <= self.max_rows) \
-                    or h['combining_len'] > h['combining_capacity']:
+                    or h['combining_len'] > self._combining_capacity:
                 if self._seq() == seq:
                     raise MapError('The map header is out of range')
                 continue
-            raw = self._map[h['cells_offset']:h['cells_offset'] + cols * rows * CELL.size]
-            dirty = self._map[h['dirty_offset']:h['dirty_offset'] + rows]
-            comb = self._map[h['combining_offset']:h['combining_offset'] + 4 * h['combining_len']]
+            cells_at, dirty_at, comb_at = self._cells_offset, self._dirty_offset, self._combining_offset
+            raw = self._map[cells_at:cells_at + cols * rows * CELL.size]
+            dirty = self._map[dirty_at:dirty_at + rows]
+            comb = self._map[comb_at:comb_at + 4 * h['combining_len']]
             if self._seq() != seq:
                 continue
             missed = force or self.last_frames < 0 or h['frames'] != self.last_frames + 1
-            self.last_frames = h['frames']
             cells = tuple(Cell(*CELL.unpack_from(raw, i * CELL.size)) for i in range(cols * rows))
             title = h['title'][:min(h['title_len'], 128)].decode('utf-8', 'replace')
-            return Frame(
+            frame = Frame(
                 cols, rows, cells, bytes([1] * rows) if missed else bytes(dirty),
                 struct.unpack(f'<{h["combining_len"]}I', comb),
                 (h['cursor_x'], h['cursor_y'], h['cursor_shape'], bool(h['cursor_visible']),
@@ -137,6 +141,10 @@ class MapReader:
                 h['modes'], h['mouse_tracking_mode'], h['mouse_tracking_protocol'], h['default_fg'],
                 h['default_bg'], h['history_rows'], h['view_offset'], h['key_encoding_flags'], h['frames'], title,
                 h['child_pid'])
+            # Only a frame handed out counts as read: if decoding raised, the
+            # next read returns this frame again.
+            self.last_frames = h['frames']
+            return frame
         raise MapError('The map kept changing while being read')
 
     def close(self) -> None:

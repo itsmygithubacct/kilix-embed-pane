@@ -265,6 +265,31 @@ static void test_connection(void) {
     CHECK(!kep_rc_open("unix:", &err) && err == KEP_ERR_ARG);
 }
 
+/* A layout whose maximum grid overflows 64 bits when counted in bytes:
+ * 2^31 x 2^31 cells of 28 bytes is 7 * 2^64, which wraps to 0, so an
+ * unchecked count sees the cells ending where they start. The file is sparse,
+ * and large enough for every other check to pass. */
+static void test_overflowing_layout(const char *dir) {
+    char path[600];
+    snprintf(path, sizeof path, "%s/big.kepm", dir);
+    const uint32_t big = 1u << 31;
+    kep_map_header h;
+    memset(&h, 0, sizeof h);
+    memcpy(h.magic, KEP_MAP_MAGIC, 4);
+    h.version = KEP_MAP_VERSION; h.header_size = 256; h.cell_size = sizeof(kep_cell);
+    h.max_cols = big; h.max_rows = big; h.combining_capacity = 4;
+    h.cells_offset = 256; h.dirty_offset = 256; h.combining_offset = 256 + big;
+    off_t size = (off_t)256 + big + 4 * 4;
+    int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0 || ftruncate(fd, size) || pwrite(fd, &h, sizeof h, 0) != (ssize_t)sizeof h) { perror("big map"); exit(2); }
+    close(fd);
+    int err = 0;
+    kep_map *m = kep_map_open(path, &err);
+    CHECK(!m && err == KEP_ERR_FORMAT);
+    kep_map_close(m);
+    unlink(path);
+}
+
 int main(void) {
     char dir[] = "/tmp/kep-source-XXXXXX";
     const char *tmp = getenv("TMPDIR");
@@ -274,6 +299,7 @@ int main(void) {
     if (!mkdtemp(buf)) { perror("mkdtemp"); return 2; }
     test_map(buf);
     test_no_torn_frames(buf);
+    test_overflowing_layout(buf);
     test_encode();
     test_connection();
     rmdir(buf);
